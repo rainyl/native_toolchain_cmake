@@ -1,5 +1,11 @@
 # native_toolchain_cmake
 
+## 0.3.4
+
+- fix: a missing Android toolchain now reports what was probed instead of `Bad state: No element`,
+  and finds the SDK and NDK through `ANDROID_SDK_ROOT`, `flutter config` and `android/local.properties`
+  as well ([#51](https://github.com/rainyl/native_toolchain_cmake/issues/51))
+
 ## 0.3.3
 
 - new: support cross-compiling to 32-bit x86 Linux (`Architecture.ia32`) via `cmake/i686-linux-gnu.toolchain.cmake`

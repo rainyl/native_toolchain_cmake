@@ -44,6 +44,12 @@ class UserConfig {
   /// non-normalised string.
   final String? androidHome;
 
+  /// Where to search upward for the enclosing project's
+  /// `android/local.properties`: the build hook's `outDir`, which lives in
+  /// `<project>/.dart_tool/` and so points back at the application, unlike
+  /// [Directory.current] (the package directory).
+  final Uri? workspaceRoot;
+
   /// for [OS.android], if not specified, use the latest one
   final String? ndkVersion;
 
@@ -71,6 +77,7 @@ class UserConfig {
     this.ninjaVersion,
     this.ndkVersion,
     String? androidHome,
+    this.workspaceRoot,
     bool? preferAndroidCmake,
     bool? preferAndroidNinja,
     bool envVarAndroidHomeAsDefault = true,
@@ -78,7 +85,9 @@ class UserConfig {
        preferAndroidNinja = preferAndroidNinja ?? targetOS == OS.android,
        androidHome =
            _normalizeAndroidHome(androidHome) ??
-           (envVarAndroidHomeAsDefault ? _normalizeAndroidHome(Platform.environment['ANDROID_HOME']) : null);
+           (envVarAndroidHomeAsDefault
+               ? _normalizeAndroidHome(androidHomeFromEnvironment(Platform.environment))
+               : null);
 
   /// Normalises an [androidHome] path for safe interpolation into glob
   /// patterns: backslashes become forward slashes and trailing slashes are
@@ -189,11 +198,13 @@ class UserConfig {
     String? ninjaVersion,
     String? ndkVersion,
     String? androidHome,
+    Uri? workspaceRoot,
     bool? preferAndroidCmake,
     bool? preferAndroidNinja,
   }) => UserConfig(
     targetOS: targetOS ?? this.targetOS,
     androidHome: androidHome ?? this.androidHome,
+    workspaceRoot: workspaceRoot ?? this.workspaceRoot,
     cmakeVersion: cmakeVersion ?? this.cmakeVersion,
     preferAndroidCmake: preferAndroidCmake ?? this.preferAndroidCmake,
     ninjaVersion: ninjaVersion ?? this.ninjaVersion,
@@ -210,7 +221,26 @@ class UserConfig {
       'ninjaVersion: $ninjaVersion, '
       'ndkVersion: $ndkVersion, '
       'androidHome: $androidHome, '
+      'workspaceRoot: $workspaceRoot, '
       'preferAndroidCmake: $preferAndroidCmake, '
       'preferAndroidNinja: $preferAndroidNinja'
       ')';
+}
+
+/// The Android SDK root an environment points at, or `null`.
+///
+/// `ANDROID_HOME` wins over the deprecated `ANDROID_SDK_ROOT`, matching
+/// `AndroidSdk.locateAndroidSdk` in the Flutter tool.
+///
+/// Note that `hooks_runner` forwards `ANDROID_HOME` to build hooks but *not*
+/// `ANDROID_SDK_ROOT`; this still matters for `env_file`, for standalone runs
+/// (`CMakeBuilder.runStandalone`) and for hosts without the filter.
+String? androidHomeFromEnvironment(Map<String, String> environment) {
+  for (final key in const ['ANDROID_HOME', 'ANDROID_SDK_ROOT']) {
+    final value = environment[key];
+    if (value != null && value.isNotEmpty) {
+      return value;
+    }
+  }
+  return null;
 }
