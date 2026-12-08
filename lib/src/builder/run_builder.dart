@@ -23,9 +23,15 @@ import '../utils/package_config_parser.dart';
 import '../utils/run_process.dart';
 import 'build_mode.dart';
 import 'builder_args.dart';
+import 'exception.dart';
 import 'generator.dart';
 import 'log_level.dart';
 import 'user_config.dart';
+
+const List<String> _cmakeHowToFix = [
+  'Install CMake and make sure it is on PATH of the build hook.',
+  'Android builds can use the CMake inside the Android SDK.',
+];
 
 class RunCMakeBuilder {
   final OS targetOS;
@@ -98,42 +104,73 @@ class RunCMakeBuilder {
        userConfig = userConfig ?? UserConfig(targetOS: targetOS ?? codeConfig?.targetOS ?? OS.current),
        parallelJobs = parallelJobs ?? (parallelUseAllProcessors ? Platform.numberOfProcessors : null);
 
+  /// [userConfig] with [UserConfig.workspaceRoot] set to [outDir], which is
+  /// where discovery finds the application's `android/local.properties` from.
+  UserConfig get scopedUserConfig => userConfig.copyWith(workspaceRoot: userConfig.workspaceRoot ?? outDir);
+
+  /// The `cmake` executable to run.
+  ///
+  /// Throws [NativeToolNotFoundException] when no CMake was found, instead of
+  /// the `Bad state: No element` an empty resolver result used to produce.
   Future<Uri> cmakePath({Map<String, String>? environment}) async {
-    final cmakeTools = await cmake.defaultResolver?.resolve(
-      logger: logger,
-      userConfig: userConfig,
-      environment: environment,
-    );
-    final path = cmakeTools?.first.uri;
-    assert(path != null);
-    return Future.value(path);
+    final cmakeTools =
+        await cmake.defaultResolver?.resolve(
+          logger: logger,
+          userConfig: scopedUserConfig,
+          environment: environment,
+        ) ??
+        const <ToolInstance>[];
+    return requireTool(
+      cmakeTools,
+      toolName: cmake.name,
+      targetOS: targetOS,
+      targetArchitecture: targetArchitecture,
+      howToFix: _cmakeHowToFix,
+    ).uri;
   }
 
+  /// The `ninja` executable to run.
+  ///
+  /// Only reached when the Ninja generator is in use: Android and WebAssembly
+  /// builds select it by default, other platforms only if a `generator` of
+  /// [Generator.ninja] was given. Otherwise CMake picks its own generator and
+  /// Ninja is not needed at all.
+  ///
+  /// Throws [NativeToolNotFoundException] when no Ninja was found.
   Future<Uri> ninjaPath({Map<String, String>? environment}) async {
-    final ninjaTools = await ninja.defaultResolver?.resolve(
-      logger: logger,
-      userConfig: userConfig,
-      environment: environment,
-    );
-    final path = ninjaTools?.first.uri;
-    assert(path != null);
-    return Future.value(path);
+    final ninjaTools =
+        await ninja.defaultResolver?.resolve(
+          logger: logger,
+          userConfig: scopedUserConfig,
+          environment: environment,
+        ) ??
+        const <ToolInstance>[];
+    const installHint = 'Install Ninja and make sure it is on PATH of the build hook.';
+    const sdkHint = 'Android builds can use the Ninja inside the Android SDK (`<sdk>/cmake/<version>/bin`).';
+    const generatorHint =
+        'Android and WebAssembly builds select the Ninja generator; elsewhere CMake uses its own '
+        'default, so pass `generator: Generator.ninja` only if you really want it there.';
+    return requireTool(
+      ninjaTools,
+      toolName: ninja.name,
+      targetOS: targetOS,
+      targetArchitecture: targetArchitecture,
+      howToFix: const [installHint, sdkHint, generatorHint],
+    ).uri;
   }
 
   Future<Uri> currentPackageRoot() async => Uri.directory(await getPackagePath("native_toolchain_cmake"));
 
   Future<Uri> iosToolchainCmake() async => (await currentPackageRoot()).resolve('cmake/ios.toolchain.cmake');
 
-  Future<Uri> androidToolchainCmake({Map<String, String>? environment}) async {
-    final tool = await androidNdk.defaultResolver?.resolve(
-      logger: logger,
-      userConfig: userConfig,
-      environment: environment,
-    );
-    final toolUri = tool?.first.uri.resolve('build/cmake/android.toolchain.cmake');
-    assert(toolUri != null);
-    return Future.value(toolUri);
-  }
+  /// `<ndk>/build/cmake/android.toolchain.cmake`.
+  Future<Uri> androidToolchainCmake({Map<String, String>? environment}) async => (await resolveAndroidNdk(
+    logger: logger,
+    userConfig: scopedUserConfig,
+    environment: environment,
+    targetOS: targetOS,
+    targetArchitecture: targetArchitecture,
+  )).toolchainFile;
 
   /// The CMake toolchain file for the current [targetArchitecture].
   ///
@@ -151,23 +188,42 @@ class RunCMakeBuilder {
   };
 
   Future<Uri> iosSdk(IOSSdk iosSdk, {required Logger? logger}) async {
+    const xcodeHint = 'Install Xcode; the iOS SDKs come with it.';
     if (iosSdk == IOSSdk.iPhoneOS) {
-      return (await iPhoneOSSdk.defaultResolver!.resolve(
-        logger: logger,
-        userConfig: userConfig,
-      )).where((i) => i.tool == iPhoneOSSdk).first.uri;
+      return requireTool(
+        (await iPhoneOSSdk.defaultResolver!.resolve(
+          logger: logger,
+          userConfig: scopedUserConfig,
+        )).where((i) => i.tool == iPhoneOSSdk).toList(),
+        toolName: iPhoneOSSdk.name,
+        targetOS: OS.iOS,
+        targetArchitecture: targetArchitecture,
+        howToFix: const [xcodeHint],
+      ).uri;
     }
     assert(iosSdk == IOSSdk.iPhoneSimulator);
-    return (await iPhoneSimulatorSdk.defaultResolver!.resolve(
-      logger: logger,
-      userConfig: userConfig,
-    )).where((i) => i.tool == iPhoneSimulatorSdk).first.uri;
+    return requireTool(
+      (await iPhoneSimulatorSdk.defaultResolver!.resolve(
+        logger: logger,
+        userConfig: scopedUserConfig,
+      )).where((i) => i.tool == iPhoneSimulatorSdk).toList(),
+      toolName: iPhoneSimulatorSdk.name,
+      targetOS: OS.iOS,
+      targetArchitecture: targetArchitecture,
+      howToFix: const ['Install the iOS simulator platform, which comes with Xcode.'],
+    ).uri;
   }
 
-  Future<Uri> macosSdk({required Logger? logger}) async => (await macosxSdk.defaultResolver!.resolve(
-    logger: logger,
-    userConfig: userConfig,
-  )).where((i) => i.tool == macosxSdk).first.uri;
+  Future<Uri> macosSdk({required Logger? logger}) async => requireTool(
+    (await macosxSdk.defaultResolver!.resolve(
+      logger: logger,
+      userConfig: scopedUserConfig,
+    )).where((i) => i.tool == macosxSdk).toList(),
+    toolName: macosxSdk.name,
+    targetOS: OS.macOS,
+    targetArchitecture: targetArchitecture,
+    howToFix: const ['Install Xcode.'],
+  ).uri;
 
   Uri androidSysroot(ToolInstance compiler) => compiler.uri.resolve('../sysroot/');
 
@@ -241,13 +297,16 @@ class RunCMakeBuilder {
     }
     final cmakeTools = await cmake.defaultResolver?.resolve(
       logger: logger,
-      userConfig: userConfig,
+      userConfig: scopedUserConfig,
       environment: environment,
     );
-    final _cmake = cmakeTools?.first;
-    if (_cmake == null) {
-      throw Exception('Failed to resolve CMake path.');
-    }
+    final _cmake = requireTool(
+      cmakeTools ?? const <ToolInstance>[],
+      toolName: cmake.name,
+      targetOS: targetOS,
+      targetArchitecture: targetArchitecture,
+      howToFix: _cmakeHowToFix,
+    );
     final result = await runProcess(
       executable: _cmake.uri,
       arguments: [
@@ -338,13 +397,16 @@ class RunCMakeBuilder {
   Future<RunProcessResult> _build({Map<String, String>? environment, List<String>? targetsOverride}) async {
     final cmakeTools = await cmake.defaultResolver?.resolve(
       logger: logger,
-      userConfig: userConfig,
+      userConfig: scopedUserConfig,
       environment: environment,
     );
-    final _cmake = cmakeTools?.first;
-    if (_cmake == null) {
-      throw Exception('Failed to resolve CMake path.');
-    }
+    final _cmake = requireTool(
+      cmakeTools ?? const <ToolInstance>[],
+      toolName: cmake.name,
+      targetOS: targetOS,
+      targetArchitecture: targetArchitecture,
+      howToFix: _cmakeHowToFix,
+    );
 
     final _targets = targetsOverride ?? targets ?? const <String>[];
     final _parallelJobs = <String>[];

@@ -14,6 +14,7 @@ import '../tool/tool_instance.dart';
 import '../utils/run_process.dart';
 import 'build_mode.dart';
 import 'builder_args.dart';
+import 'exception.dart';
 import 'generator.dart';
 import 'log_level.dart';
 import 'user_config.dart';
@@ -97,10 +98,14 @@ class RunCMakeWasmBuilder {
       userConfig: userConfig,
       environment: env,
     );
-    if (tools.isEmpty) {
-      throw Exception('Failed to resolve CMake.');
-    }
-    return tools.first;
+    return requireTool(
+      tools,
+      toolName: cmake.name,
+      howToFix: [
+        'Install CMake and make sure it is on PATH of the build hook.',
+        'Or pin/locate a specific version with `hooks.user_defines.<PACKAGE>.cmake_version`.',
+      ],
+    );
   }
 
   Future<ToolInstance> _resolveNinja(Map<String, String> env) async {
@@ -109,13 +114,17 @@ class RunCMakeWasmBuilder {
       userConfig: userConfig,
       environment: env,
     );
-    if (tools.isEmpty) {
-      throw Exception(
-        'Failed to resolve Ninja. Emscripten builds require Ninja '
-        '(install it or set user_defines.ninja_version).',
-      );
-    }
-    return tools.first;
+    const installHint =
+        'Emscripten builds require Ninja: install it and make sure it is on PATH of the '
+        'build hook.';
+    return requireTool(
+      tools,
+      toolName: ninja.name,
+      howToFix: [
+        installHint,
+        'Or pin/locate a specific version with `hooks.user_defines.<PACKAGE>.ninja_version`.',
+      ],
+    );
   }
 
   Future<void> _generate({

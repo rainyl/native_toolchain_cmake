@@ -13,24 +13,17 @@ import 'package:test/test.dart';
 
 import '../helpers.dart';
 
-/// Creates the minimal on-disk layout needed to pass `_validSdkDirectory`.
-///
-/// Returns the [Directory] backing [uri].
-Future<Directory> _createFakeSdk(Uri uri) async {
-  final dir = await Directory.fromUri(uri).create(recursive: true);
-  await Directory.fromUri(uri.resolve('platform-tools/')).create();
-  return dir;
-}
-
-/// Creates a fake NDK version directory under [sdkUri]/ndk/.
-Future<Directory> _createFakeNdk(Uri sdkUri, String version) async {
-  final ndkDir = Directory.fromUri(sdkUri.resolve('ndk/').resolve('$version/'));
-  await ndkDir.create(recursive: true);
-  await Directory.fromUri(ndkDir.uri.resolve('toolchains/llvm/prebuilt/')).create(recursive: true);
-  return ndkDir;
-}
-
 void main() {
+  // The fixture tests below describe a tree they build themselves, so they must
+  // not consult `flutter config` or a `local.properties` of whatever project
+  // happens to check out this package. The platform default and `PATH` stay
+  // enabled, as they were before those sources existed.
+  setUp(() {
+    final original = androidNdk.defaultResolver;
+    androidNdk.defaultResolver = const AndroidNdkResolver.forTests();
+    addTearDown(() => androidNdk.defaultResolver = original);
+  });
+
   test('NDK smoke test', () async {
     final requirement = RequireAll([
       ToolRequirement(androidNdk),
@@ -38,6 +31,8 @@ void main() {
       ToolRequirement(androidNdkLlvmAr),
       ToolRequirement(androidNdkLld),
     ]);
+    // The one test that exercises real discovery on the machine running it.
+    androidNdk.defaultResolver = const AndroidNdkResolver();
     final resolved = await androidNdk.defaultResolver!.resolve(logger: logger);
     final satisfied = requirement.satisfy(resolved);
     expect(satisfied?.length, 4);
@@ -54,10 +49,10 @@ void main() {
   // forward-slash path (other OSes), then asserts the NDK is discovered.
   test('issue-37-windows-backslash', () async {
     final tempUri = await tempDirForTest();
-    final sdkDir = await _createFakeSdk(tempUri.resolve('android_sdk/'));
+    final sdkDir = await createFakeSdk(tempUri.resolve('android_sdk/'));
 
     const ndkVersion = '99.99.99999';
-    await _createFakeNdk(sdkDir.uri, ndkVersion);
+    await createFakeNdk(sdkDir.uri, ndkVersion);
 
     final rawAndroidHome = sdkDir.absolute.path;
     expect(
@@ -86,7 +81,7 @@ void main() {
 
   test('env var ANDROID_NDK_HOME is highest priority', () async {
     final tempUri = await tempDirForTest();
-    final ndkDir = await _createFakeNdk(tempUri.resolve('custom_sdk/'), '99.99.99999');
+    final ndkDir = await createFakeNdk(tempUri.resolve('custom_sdk/'), '99.99.99999');
 
     final environment = {kAndroidNdkHome: ndkDir.absolute.path};
     final userConfig = UserConfig(
@@ -137,8 +132,8 @@ void main() {
     final tempUri = await tempDirForTest();
     // Layout: <home>/sdk/ is the actual SDK.
     // <home>/ itself does NOT contain platform-tools.
-    final sdkDir = await _createFakeSdk(tempUri.resolve('home/sdk/'));
-    await _createFakeNdk(sdkDir.uri, '99.99.99999');
+    final sdkDir = await createFakeSdk(tempUri.resolve('home/sdk/'));
+    await createFakeNdk(sdkDir.uri, '99.99.99999');
 
     // Point androidHome at <home> (not <home>/sdk).
     final homeDir = Directory.fromUri(tempUri.resolve('home/'));
@@ -159,8 +154,8 @@ void main() {
 
   test('ANDROID_NDK_HOME is skipped when nonexistent, falls through to platform', () async {
     final tempUri = await tempDirForTest();
-    final sdkDir = await _createFakeSdk(tempUri.resolve('android_sdk/'));
-    await _createFakeNdk(sdkDir.uri, '99.99.99999');
+    final sdkDir = await createFakeSdk(tempUri.resolve('android_sdk/'));
+    await createFakeNdk(sdkDir.uri, '99.99.99999');
 
     // ANDROID_NDK_HOME points to a non-existent directory; this should be
     // ignored with a warning, and the platform-default discovery should still
@@ -214,7 +209,7 @@ void main() {
 
     test('skips a partial NDK in favour of a complete one', () async {
       final tempUri = await tempDirForTest();
-      final sdkDir = await _createFakeSdk(tempUri.resolve('sdk/'));
+      final sdkDir = await createFakeSdk(tempUri.resolve('sdk/'));
       // The partial NDK has the higher version, so it is probed first.
       await createNdk(sdkDir, '9.0.0', ['llvm-ar']);
       await createNdk(sdkDir, '8.0.0', ['clang', 'llvm-ar', 'ld.lld']);
