@@ -50,7 +50,15 @@ class RunCMakeBuilder {
   final BuildMode buildMode;
 
   /// -G
-  Generator generator;
+  final Generator generator;
+
+  /// The generator this build runs with.
+  ///
+  /// Android defaults to Ninja (the NDK toolchain file is paired with it, as it
+  /// is for the Android Gradle plugin); everywhere else [Generator.defaultGenerator] means
+  /// "let CMake decide".
+  Generator get effectiveGenerator =>
+      generator == Generator.defaultGenerator && targetOS == OS.android ? Generator.ninja : generator;
 
   /// -T
   final String? toolset;
@@ -272,12 +280,12 @@ class RunCMakeBuilder {
     ];
     defines.forEach((k, v) => _defines.add('-D$k=${v ?? "1"}'));
 
-    if (generator == Generator.ninja) {
+    if (effectiveGenerator == Generator.ninja) {
       final ninjaBinUri = await ninjaPath(environment: environment);
       final ninjaBinDir = File.fromUri(ninjaBinUri).parent.path;
       _defines.add('-DCMAKE_PROGRAM_PATH=$ninjaBinDir');
     }
-    final _generator = generator.toArgs();
+    final _generator = effectiveGenerator.toArgs();
 
     final results = await runProcess(
       executable: await cmakePath(environment: environment),
@@ -396,8 +404,6 @@ class RunCMakeBuilder {
     final defs = <String>[];
     final toolchain = await androidToolchainCmake();
     defs.add('-DCMAKE_TOOLCHAIN_FILE=${toolchain.normalizePath().toFilePath()}');
-
-    generator == Generator.defaultGenerator ? generator = Generator.ninja : generator = generator;
 
     // The Android Gradle plugin does not honor API level 19 and 20 when
     // invoking clang. Mimic that behavior here.
