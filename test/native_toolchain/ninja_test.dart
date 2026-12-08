@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:code_assets/code_assets.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:native_toolchain_cmake/src/builder/user_config.dart';
+import 'package:native_toolchain_cmake/src/native_toolchain/android_ndk.dart';
 import 'package:native_toolchain_cmake/src/native_toolchain/ninja.dart';
 import 'package:native_toolchain_cmake/src/tool/tool.dart';
 import 'package:native_toolchain_cmake/src/tool/tool_instance.dart';
@@ -29,6 +30,15 @@ void main() {
       unitTestNinjaSystemResolver = mockSystemResolver;
       pathsSearched.clear();
       InstallLocationResolver.unitTestTryResolvePath = mockTryResolvePath;
+      // Android SDK discovery is stubbed: these tests assert the exact glob
+      // patterns searched, and an SDK installed on the machine running them
+      // would add roots of its own.
+      unitTestAndroidSdkRoots = () async => const <String>[];
+    });
+
+    tearDown(() {
+      unitTestAndroidSdkRoots = null;
+      InstallLocationResolver.unitTestTryResolvePath = null;
     });
 
     test('Android home not set', () async {
@@ -81,6 +91,8 @@ void main() {
         envVarAndroidHomeAsDefault: false,
         androidHome: 'my/android/home',
       );
+      // `androidHome` reaches the tool search through SDK discovery.
+      unitTestAndroidSdkRoots = () async => const ['my/android/home'];
 
       final executableName = OS.current.executableFileName('ninja');
       String expectedSearchPath = executableName;

@@ -85,6 +85,12 @@ class UserConfig {
   /// non-normalised string.
   final String? androidHome;
 
+  /// Where to search upward for the enclosing project's
+  /// `android/local.properties`: the build hook's `outDir`, which lives in
+  /// `<project>/.dart_tool/` and so points back at the application, unlike
+  /// [Directory.current] (the package directory).
+  final Uri? workspaceRoot;
+
   /// for [OS.android], if not specified, use the latest one
   final String? ndkVersion;
 
@@ -128,6 +134,7 @@ class UserConfig {
     this.ninjaVersion,
     this.ndkVersion,
     String? androidHome,
+    this.workspaceRoot,
     bool? preferAndroidCmake,
     bool? preferAndroidNinja,
     String? emsdkPath,
@@ -139,7 +146,9 @@ class UserConfig {
        preferAndroidNinja = preferAndroidNinja ?? targetOS == OS.android,
        androidHome =
            _normalizeAndroidHome(androidHome) ??
-           (envVarAndroidHomeAsDefault ? _normalizeAndroidHome(Platform.environment['ANDROID_HOME']) : null),
+           (envVarAndroidHomeAsDefault
+               ? _normalizeAndroidHome(androidHomeFromEnvironment(Platform.environment))
+               : null),
        emsdkPath = _normalizePath(emsdkPath),
        emscriptenRoot = _normalizePath(emscriptenRoot),
        emscriptenToolchainFile = _normalizePath(emscriptenToolchainFile);
@@ -280,6 +289,7 @@ class UserConfig {
     String? ninjaVersion,
     String? ndkVersion,
     String? androidHome,
+    Uri? workspaceRoot,
     bool? preferAndroidCmake,
     bool? preferAndroidNinja,
     String? emsdkPath,
@@ -289,6 +299,7 @@ class UserConfig {
   }) => UserConfig(
     targetOS: targetOS ?? this.targetOS,
     androidHome: androidHome ?? this.androidHome,
+    workspaceRoot: workspaceRoot ?? this.workspaceRoot,
     cmakeVersion: cmakeVersion ?? this.cmakeVersion,
     preferAndroidCmake: preferAndroidCmake ?? this.preferAndroidCmake,
     ninjaVersion: ninjaVersion ?? this.ninjaVersion,
@@ -309,6 +320,7 @@ class UserConfig {
       'ninjaVersion: $ninjaVersion, '
       'ndkVersion: $ndkVersion, '
       'androidHome: $androidHome, '
+      'workspaceRoot: $workspaceRoot, '
       'preferAndroidCmake: $preferAndroidCmake, '
       'preferAndroidNinja: $preferAndroidNinja, '
       'emsdkPath: $emsdkPath, '
@@ -316,6 +328,24 @@ class UserConfig {
       'emscriptenToolchainFile: $emscriptenToolchainFile, '
       'emscriptenVersion: $emscriptenVersion'
       ')';
+}
+
+/// The Android SDK root an environment points at, or `null`.
+///
+/// `ANDROID_HOME` wins over the deprecated `ANDROID_SDK_ROOT`, matching
+/// `AndroidSdk.locateAndroidSdk` in the Flutter tool.
+///
+/// Note that `hooks_runner` forwards `ANDROID_HOME` to build hooks but *not*
+/// `ANDROID_SDK_ROOT`; this still matters for `env_file`, for standalone runs
+/// (`CMakeBuilder.runStandalone`) and for hosts without the filter.
+String? androidHomeFromEnvironment(Map<String, String> environment) {
+  for (final key in const ['ANDROID_HOME', 'ANDROID_SDK_ROOT']) {
+    final value = environment[key];
+    if (value != null && value.isNotEmpty) {
+      return value;
+    }
+  }
+  return null;
 }
 
 /// Parses the `hooks.user_defines` of this package into a [UserConfig], with
@@ -357,35 +387,36 @@ Future<UserConfig> resolveUserConfig({
   );
 
   // Android-specific fallback chain for android_home:
-  //   1. user_defines.android.android_home  (handled in parseFromUserDefines)
-  //   2. env_file ANDROID_HOME              (handled below)
-  //   3. ANDROID_HOME system env var        (handled below)
+  //   1. user_defines.android.android_home           (handled in parseFromUserDefines)
+  //   2. env_file ANDROID_HOME / ANDROID_SDK_ROOT    (handled below)
+  //   3. ANDROID_HOME / ANDROID_SDK_ROOT system env  (handled below)
   // Each step only fills in when the previous one is null.
   final envFile = userDefinesFlat[UserConfigKeys.envFile];
   if (envFile is String && envFile.isNotEmpty) {
     final userEnvConfig = await getUserEnvConfig(input: input, packageRoot: packageRoot, envFile: envFile);
-    final androidHome = userEnvConfig['ANDROID_HOME'];
+    final androidHome = androidHomeFromEnvironment(userEnvConfig);
     if (androidHome != null && userConfig.androidHome == null) {
       final androidHomeEntity = Directory(androidHome);
       if (androidHomeEntity.existsSync()) {
         userConfig = userConfig.copyWith(androidHome: androidHomeEntity.absolute.path);
       } else {
-        logger?.warning('ANDROID_HOME=$androidHome is set in envFile=$envFile but does not exist, ignoring');
+        logger?.warning('android_home ($androidHome) set in envFile=$envFile does not exist, ignoring');
       }
     }
   } else if (envFile != null) {
     logger?.warning('user_defines.env_file expected String, got ${envFile.runtimeType}; ignored.');
   }
 
-  // Last-resort fallback to the ANDROID_HOME system environment variable.
+  // Last-resort fallback to the ANDROID_HOME / ANDROID_SDK_ROOT environment
+  // variables.
   if (userConfig.androidHome == null) {
-    final envAndroidHome = Platform.environment['ANDROID_HOME'];
+    final envAndroidHome = androidHomeFromEnvironment(Platform.environment);
     if (envAndroidHome != null && envAndroidHome.isNotEmpty) {
       final dir = Directory(envAndroidHome);
       if (dir.existsSync()) {
         userConfig = userConfig.copyWith(androidHome: dir.absolute.path);
       } else {
-        logger?.warning('ANDROID_HOME=$envAndroidHome from environment does not exist, ignoring.');
+        logger?.warning('ANDROID_HOME/ANDROID_SDK_ROOT ($envAndroidHome) does not exist, ignoring.');
       }
     }
   }
