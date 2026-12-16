@@ -70,6 +70,25 @@ void main() {
     }
   }
 
+  // Every case above asks for Ninja explicitly, which leaves the default
+  // untested: a build without a `generator` must still get Ninja on Android. The
+  // CMake cache records the generator CMake actually used because on Linux and
+  // macOS a lost `-G Ninja` would fall back to Unix Makefiles and build fine -
+  // silently, and slower.
+  test('CMakeBuilder defaults Android to the Ninja generator', () async {
+    final tempUri = await tempDirForTest();
+    final libUri = await buildLib(
+      tempUri,
+      Architecture.x64,
+      flutterAndroidNdkVersionHighestSupported,
+      DynamicLoadingBundled(),
+      generator: Generator.defaultGenerator,
+    );
+
+    final cmakeCache = await File.fromUri(libUri.resolve('CMakeCache.txt')).readAsString();
+    expect(cmakeCache, contains('CMAKE_GENERATOR:INTERNAL=Ninja'));
+  });
+
   // test('page size override', () async {
   //   const target = Architecture.arm64;
   //   final linkMode = DynamicLoadingBundled();
@@ -98,6 +117,7 @@ Future<Uri> buildLib(
   int androidNdkApi,
   LinkMode linkMode, {
   bool enableUserDefinedConfig = false,
+  Generator generator = Generator.ninja,
 }) async {
   const name = 'add';
 
@@ -157,7 +177,7 @@ Future<Uri> buildLib(
     name: name,
     sourceDir: Directory('test/builder/testfiles/add').absolute.uri,
     buildMode: BuildMode.release,
-    generator: Generator.ninja,
+    generator: generator,
     androidArgs: AndroidBuilderArgs(androidAPI: androidNdkApi),
   );
   await builder.run(input: buildInput, output: buildOutput, logger: logger);

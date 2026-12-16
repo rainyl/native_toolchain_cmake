@@ -1,5 +1,11 @@
 # native_toolchain_cmake
 
+## 0.4.0-beta.4
+
+- fix: a missing Android toolchain now reports what was probed instead of `Bad state: No element`,
+  and finds the SDK and NDK through `ANDROID_SDK_ROOT`, `flutter config` and `android/local.properties`
+  as well ([#51](https://github.com/rainyl/native_toolchain_cmake/issues/51))
+
 ## 0.4.0-beta.3
 
 - fix: locate `Emscripten.cmake` for Homebrew installs, whose Emscripten tree and `emcc` wrapper live in `libexec/`
@@ -28,6 +34,12 @@
 - new: `package:native_toolchain_cmake/web.dart` provides `loadEmscriptenModule` / `EmscriptenModule` for calling wasm from Dart and Flutter web
 - new: `singleFile` option embeds the wasm in the JavaScript (`-sSINGLE_FILE=1`)
 - new: `user_defines.web.{emsdk_path,emscripten_root,emscripten_toolchain_file,emscripten_version}`
+
+## 0.3.4
+
+- fix: a missing Android toolchain now reports what was probed instead of `Bad state: No element`,
+  and finds the SDK and NDK through `ANDROID_SDK_ROOT`, `flutter config` and `android/local.properties`
+  as well ([#51](https://github.com/rainyl/native_toolchain_cmake/issues/51))
 
 ## 0.3.3
 

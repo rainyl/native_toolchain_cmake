@@ -11,6 +11,7 @@ import 'package:pub_semver/pub_semver.dart';
 import '../builder/user_config.dart';
 import '../tool/tool.dart';
 import '../tool/tool_resolver.dart';
+import 'android_ndk.dart';
 
 final ninja = Tool(name: 'Ninja', defaultResolver: _NinjaResolver());
 
@@ -22,21 +23,39 @@ CliVersionResolver? unitTestNinjaSystemResolver;
 class _NinjaResolver implements ToolResolver {
   final executableName = OS.current.executableFileName('ninja');
 
-  CliVersionResolver _getAndroidResolver({UserConfig? userConfig}) {
-    return unitTestNinjaAndroidResolver ??
-        CliVersionResolver(
-          wrappedResolver: ToolResolvers([
-            InstallLocationResolver(
-              toolName: 'Ninja',
-              paths: [
-                if (userConfig?.androidHome != null) '${userConfig?.androidHome}/cmake/*/bin/$executableName',
-                if (Platform.isLinux) r'$HOME/Android/Sdk/cmake/*/bin/' + executableName,
-                if (Platform.isMacOS) r'$HOME/Library/Android/sdk/cmake/*/bin/' + executableName,
-                if (Platform.isWindows) r'$HOME/AppData/Local/Android/Sdk/cmake/*/bin/' + executableName,
-              ],
-            ),
-          ]),
-        );
+  /// Ninja ships inside the Android SDK (`<sdk>/cmake/<version>/bin`), so its
+  /// location is decided by Android SDK discovery: `user_defines`,
+  /// `android/local.properties`, `flutter config`, `ANDROID_HOME` /
+  /// `ANDROID_SDK_ROOT`, and the platform default.
+  Future<CliVersionResolver> _getAndroidResolver({
+    UserConfig? userConfig,
+    Logger? logger,
+    Map<String, String>? environment,
+  }) async {
+    final testResolver = unitTestNinjaAndroidResolver;
+    if (testResolver != null) return testResolver;
+    final sdkRoots = await androidSdkRootPaths(
+      userConfig: userConfig,
+      logger: logger,
+      environment: environment,
+    );
+    logger?.fine('Android SDK roots for Ninja: ${sdkRoots.isEmpty ? 'none found' : sdkRoots.join(', ')}');
+    return CliVersionResolver(
+      wrappedResolver: ToolResolvers([
+        InstallLocationResolver(
+          toolName: 'Ninja',
+          paths: [
+            for (final root in sdkRoots) '$root/cmake/*/bin/$executableName',
+            // Discovery insists that an SDK root looks like an SDK (`platform-tools/`
+            // or `licenses/`), but packaged installs can ship the SDK's CMake
+            // and Ninja without either, so keep probing the default location.
+            if (Platform.isLinux) r'$HOME/Android/Sdk/cmake/*/bin/' + executableName,
+            if (Platform.isMacOS) r'$HOME/Library/Android/sdk/cmake/*/bin/' + executableName,
+            if (Platform.isWindows) r'$HOME/AppData/Local/Android/Sdk/cmake/*/bin/' + executableName,
+          ],
+        ),
+      ]),
+    );
   }
 
   CliVersionResolver _getSystemResolver() {
@@ -52,7 +71,11 @@ class _NinjaResolver implements ToolResolver {
     UserConfig? userConfig,
     Map<String, String>? environment,
   }) async {
-    final androidResolver = _getAndroidResolver(userConfig: userConfig);
+    final androidResolver = await _getAndroidResolver(
+      userConfig: userConfig,
+      logger: logger,
+      environment: environment,
+    );
     final androidNinjaInstances = await androidResolver.resolve(logger: logger, environment: environment);
     logger?.info('Found Android Ninja: ${androidNinjaInstances.map((e) => e.toString()).join(', ')}');
 

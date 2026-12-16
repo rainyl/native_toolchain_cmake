@@ -11,6 +11,7 @@ import '../builder/user_config.dart';
 import '../tool/tool.dart';
 import '../tool/tool_instance.dart';
 import '../tool/tool_resolver.dart';
+import 'android_ndk.dart';
 
 /// CMake.
 final cmake = Tool(name: 'CMake', defaultResolver: _CmakeResolver());
@@ -23,21 +24,37 @@ CliVersionResolver? unitTestCmakeSystemResolver;
 class _CmakeResolver implements ToolResolver {
   final executableName = OS.current.executableFileName('cmake');
 
-  CliVersionResolver _getAndroidResolver({UserConfig? userConfig}) {
-    return unitTestCmakeAndroidResolver ??
-        CliVersionResolver(
-          wrappedResolver: ToolResolvers([
-            InstallLocationResolver(
-              toolName: 'CMake',
-              paths: [
-                if (userConfig?.androidHome != null) '${userConfig?.androidHome}/cmake/*/bin/$executableName',
-                if (Platform.isLinux) r'$HOME/Android/Sdk/cmake/*/bin/' + executableName,
-                if (Platform.isMacOS) r'$HOME/Library/Android/sdk/cmake/*/bin/' + executableName,
-                if (Platform.isWindows) r'$HOME/AppData/Local/Android/Sdk/cmake/*/bin/' + executableName,
-              ],
-            ),
-          ]),
-        );
+  /// CMake ships inside the Android SDK (`<sdk>/cmake/<version>/bin`), so its
+  /// location is decided by Android SDK discovery, exactly like Ninja's.
+  Future<CliVersionResolver> _getAndroidResolver({
+    UserConfig? userConfig,
+    Logger? logger,
+    Map<String, String>? environment,
+  }) async {
+    final testResolver = unitTestCmakeAndroidResolver;
+    if (testResolver != null) return testResolver;
+    final sdkRoots = await androidSdkRootPaths(
+      userConfig: userConfig,
+      logger: logger,
+      environment: environment,
+    );
+    logger?.fine('Android SDK roots for CMake: ${sdkRoots.isEmpty ? 'none found' : sdkRoots.join(', ')}');
+    return CliVersionResolver(
+      wrappedResolver: ToolResolvers([
+        InstallLocationResolver(
+          toolName: 'CMake',
+          paths: [
+            for (final root in sdkRoots) '$root/cmake/*/bin/$executableName',
+            // Discovery insists that an SDK root looks like an SDK (`platform-tools/`
+            // or `licenses/`), but packaged installs can ship the SDK's CMake
+            // without either, so keep probing the default location.
+            if (Platform.isLinux) r'$HOME/Android/Sdk/cmake/*/bin/' + executableName,
+            if (Platform.isMacOS) r'$HOME/Library/Android/sdk/cmake/*/bin/' + executableName,
+            if (Platform.isWindows) r'$HOME/AppData/Local/Android/Sdk/cmake/*/bin/' + executableName,
+          ],
+        ),
+      ]),
+    );
   }
 
   CliVersionResolver _getSystemResolver() {
@@ -54,7 +71,11 @@ class _CmakeResolver implements ToolResolver {
     Map<String, String>? environment,
   }) async {
     // here, we always try to find android cmake first and filter out unsatisfied versions
-    final androidResolver = _getAndroidResolver(userConfig: userConfig);
+    final androidResolver = await _getAndroidResolver(
+      userConfig: userConfig,
+      logger: logger,
+      environment: environment,
+    );
     final androidCmakeInstances = await androidResolver.resolve(logger: logger, environment: environment);
     logger?.info('Found Android CMake: ${androidCmakeInstances.map((e) => e.toString()).join(', ')}');
 

@@ -283,3 +283,20 @@ Future<void> expectPageSize(Uri dylib, int pageSize) async {
 }
 
 int defaultMacOSVersion = 13;
+
+/// Creates the minimal on-disk layout that passes Android SDK root validation
+/// (a `platform-tools/` or `licenses/` directory).
+Future<Directory> createFakeSdk(Uri uri) async {
+  final dir = await Directory.fromUri(uri).create(recursive: true);
+  await Directory.fromUri(uri.resolve('platform-tools/')).create();
+  return dir;
+}
+
+/// Creates `<sdk>/ndk/<version>/` with the host `prebuilt` directory, so that
+/// discovery accepts it as a complete NDK.
+Future<Directory> createFakeNdk(Uri sdkUri, String version) async {
+  final ndkDir = Directory.fromUri(sdkUri.resolve('ndk/').resolve('$version/'));
+  await ndkDir.create(recursive: true);
+  await Directory.fromUri(ndkDir.uri.resolve('toolchains/llvm/prebuilt/')).create(recursive: true);
+  return ndkDir;
+}
