@@ -5,6 +5,7 @@
 - fix: a missing Android toolchain now reports what was probed instead of `Bad state: No element`,
   and finds the SDK and NDK through `ANDROID_SDK_ROOT`, `flutter config` and `android/local.properties`
   as well ([#51](https://github.com/rainyl/native_toolchain_cmake/issues/51))
+- fix: fall back to xcrun when the xcodebuild SDK lookup is empty (#53)
 
 ## 0.4.0-beta.3
 
